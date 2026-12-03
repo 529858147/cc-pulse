@@ -1,3 +1,5 @@
 .gitignore
 *.vsix
 flash/**
+# the companion extension ships as its packaged VSIX, installed locally by CC Pulse
+!flash/cc-pulse-flash-*.vsix

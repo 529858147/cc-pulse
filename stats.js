@@ -134,6 +134,15 @@ function cacheState(main) {
   return null;
 }
 
+/** Cache of the main conversation and the context it holds, which a request after expiry writes again. */
+function cacheBrief(st) {
+  const main = mainRequests(st);
+  const c = cacheState(main);
+  if (!c) return null;
+  const last = main[main.length - 1];
+  return { ...c, used: last.in + last.cr + last.cw, model: last.model };
+}
+
 function activeMs(reqs) {
   const iv = reqs.map((r) => [r.sendTs || r.startTs, r.endTs]).filter(([a, b]) => a && b >= a).sort((x, y) => x[0] - y[0]);
   let sum = 0;
@@ -648,4 +657,4 @@ function resolveRange(timeZone, now, key) {
   };
 }
 
-module.exports = { periodComparisons, RANGE_KEYS, isRangeKey, usageSummary, sessionBrief, sessionStats, sessionState, globalInsights, sessionCosts, dailyByModel, hourlyToday, calendarKeys, requestLog, totalOf, hitRate };
+module.exports = { periodComparisons, RANGE_KEYS, isRangeKey, usageSummary, sessionBrief, sessionStats, sessionState, cacheBrief, globalInsights, sessionCosts, dailyByModel, hourlyToday, calendarKeys, requestLog, totalOf, hitRate };

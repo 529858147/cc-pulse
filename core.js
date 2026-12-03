@@ -95,11 +95,18 @@ function addToolUse(st, b, cwd, ts) {
 function addAssistant(st, d, ts) {
   const m = d.message;
   if (!m || !m.id || m.model === '<synthetic>') return;
-  for (const b of Array.isArray(m.content) ? m.content : []) if (b && b.type === 'tool_use') addToolUse(st, b, d.cwd, ts);
+  let tool = null;
+  for (const b of Array.isArray(m.content) ? m.content : []) {
+    if (b && b.type === 'tool_use') {
+      addToolUse(st, b, d.cwd, ts);
+      tool = b.name;
+    }
+  }
   if (!d.isSidechain) {
     // stop_reason is only known once the response is complete; until then Claude is still generating.
     const stop = m.stop_reason;
-    st.last = { kind: stop === 'tool_use' ? 'tool' : stop && stop !== 'pause_turn' ? 'answer' : 'request', ts, id: m.id };
+    // `tool` (the line's last tool call) tells a question or plan approval waiting on the user from ordinary tool use.
+    st.last = { kind: stop === 'tool_use' ? 'tool' : stop && stop !== 'pause_turn' ? 'answer' : 'request', ts, id: m.id, tool };
   }
   const u = m.usage;
   if (!u) return;

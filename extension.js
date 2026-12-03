@@ -10,6 +10,7 @@ const { History } = require('./history');
 const { Projects, isWithin } = require('./projects');
 const { Quota } = require('./quota');
 const { compactWindow } = require('./claudeSettings');
+const { costParts } = require('./pricing');
 
 // The transcript directory is listed (new sessions, deleted files) and global stats are recomputed every Nth poll.
 const RESCAN_EVERY = 10;
@@ -22,6 +23,51 @@ const CACHE_MISS_TOKENS = 20000;
 const QUOTA_EVERY_MS = 5 * 60000;
 const QUOTA_ACTIVE_MS = 5 * 60000;
 const QUOTA_TICK_MS = 30000;
+
+// Tools whose call waits on the user rather than running: a question, and approving a plan.
+const INPUT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+// Claude Code's Notification hook (in ~/.claude/settings.json) touches <dir>/<session id> when it shows a permission
+// prompt or an MCP input dialog; the transcript itself does not record that it is waiting.
+const INPUT_DIR = path.join(os.homedir(), '.cache', 'cc-pulse', 'input');
+const MARKER_SLACK_MS = 1000;
+
+/** Whether a session stopped at a tool call is waiting for the user's approval or answer rather than running it. */
+async function needsInput(st) {
+  if (INPUT_TOOLS.has(st.last.tool)) return true;
+  try {
+    // The prompt shows milliseconds after the tool call is written, and file times come from a coarser clock than
+    // the transcript's; the marker of an earlier prompt is older by at least one API round trip.
+    return (await fsp.stat(path.join(INPUT_DIR, path.basename(st.file, '.jsonl')))).mtimeMs >= st.last.ts - MARKER_SLACK_MS;
+  } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+/** Version of the local cc-pulse-flash, or null when it is not installed or predates the version command (0.2.0). */
+async function localFlashVersion() {
+  try {
+    return await vscode.commands.executeCommand('ccPulseFlash.version');
+  } catch (e) {
+    if (/not found/i.test(e && e.message)) return null;
+    throw e;
+  }
+}
+
+function compareVersions(a, b) {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+/** USD of the next request's cached prefix: read while the cache lives, written again once it lapsed. */
+function renewalCost(c) {
+  const long = c.ttl >= 3600;
+  const read = costParts({ model: c.model, in: 0, out: 0, cr: c.used, cw: 0, cw5: 0, cw1h: 0 });
+  const write = costParts({ model: c.model, in: 0, out: 0, cr: 0, cw: c.used, cw5: long ? 0 : c.used, cw1h: long ? c.used : 0 });
+  return read && { now: read.cr, after: write.cw };
+}
 
 function fmtTok(n) {
   if (n == null) return '—';
@@ -141,8 +187,10 @@ class Pulse {
     this.blank = new core.FileState(path.join(core.PROJECTS_DIR, 'new-conversation.jsonl')); // stands in for a session with no transcript yet
     this.usage = null; // today / this week over every session
     this.notified = { ctx: new Set(), cache: new Map() }; // what has already been announced, so each is shown once
-    this.turns = new Map(); // main session file -> its latest final answer (message id), for the taskbar highlight
-    this.flashMissing = false; // the local cc-pulse-flash extension is not installed in this window
+    this.attention = new Map(); // main session file -> what last needed the user (an answer, or a question / approval), for the taskbar highlight
+    this.cacheFlashed = new Map(); // main session file -> cache expiry its renewal reminder was shown for
+    this.taskbar = 'idle'; // taskbar status last sent to cc-pulse-flash
+    this.localMissing = false; // the local cc-pulse-flash extension is missing or too old in this window
     this.fileErrors = new Set();
     // Parse results are cached per transcript so a restart only parses what was appended since.
     // The extension version is part of the key: a release that changes the parsing never reads an older cache.
@@ -198,6 +246,8 @@ class Pulse {
     this.poll();
     this.quotaTimer = setInterval(() => this.quotaTick(), QUOTA_TICK_MS);
     this.quotaTick();
+    const cfg = this.cfg();
+    if (cfg.taskbarStatus || cfg.flashOnDone || cfg.flashCacheExpiry) this.ensureLocal().catch((e) => this.showError(e));
   }
 
   cfg() {
@@ -217,6 +267,9 @@ class Pulse {
       notifyContext: c.get('notifyContext'),
       notifyCache: c.get('notifyCache'),
       flashOnDone: c.get('flashOnDone'),
+      taskbarStatus: c.get('taskbarStatus'),
+      flashCacheExpiry: c.get('flashCacheExpiry'),
+      flashCacheMinTokens: c.get('flashCacheMinTokens'),
       showQuota: c.get('showQuota'),
       quotaWarn: c.get('quotaWarn'),
       quotaAlert: c.get('quotaAlert'),
@@ -224,37 +277,83 @@ class Pulse {
   }
 
   /**
-   * Highlights the taskbar button when one of this window's sessions writes a new final answer while the window is
-   * in the background. Comparing answers rather than watching for a working state also catches turns shorter than
-   * one poll; answers are keyed by message id because one answer is written as several lines (thinking, text).
-   * A session's first sighting only sets its baseline, so nothing fires for old answers.
+   * Drives the taskbar button of this window through the local cc-pulse-flash extension, from this window's main
+   * sessions:
+   * - status: yellow when one waits for the user's approval or answer, else green while one works, else none;
+   * - highlight when one writes a new final answer or starts waiting for the user while the window is in the
+   *   background. Comparing message ids rather than watching for a state change also catches turns shorter than one
+   *   poll; one answer is written as several lines (thinking, text) under one id. A session's first sighting only
+   *   sets its baseline, so nothing fires for old answers;
+   * - highlight once per expiry when a large 1-hour cache is about to lapse while it is the user's turn.
    */
-  async watchTurns() {
+  async watchSessions(cfg) {
     const now = Date.now();
     const dirs = new Set(this.workspaceDirs());
-    let done = false;
+    const background = !vscode.window.state.focused;
+    let status = 'idle';
+    let flash = false;
     for (const st of this.states.values()) {
       if (st.isSub || !dirs.has(path.dirname(st.file))) continue;
-      const answer = stats.sessionState(st, now).kind === 'waiting' ? st.last.id || st.last.ts : null;
-      const prev = this.turns.get(st.file);
-      if (prev === undefined) this.turns.set(st.file, answer);
-      else if (answer !== null && answer !== prev) {
-        this.turns.set(st.file, answer);
-        done = true;
+      const { kind } = stats.sessionState(st, now);
+      const input = kind === 'tool' && (await needsInput(st));
+      if (input) status = 'input';
+      else if ((kind === 'generating' || kind === 'tool') && status === 'idle') status = 'working';
+      const id = st.last.id || st.last.ts;
+      const key = kind === 'waiting' ? id : input ? 'input:' + id : null;
+      const prev = this.attention.get(st.file);
+      if (prev === undefined) this.attention.set(st.file, key);
+      else if (key !== null && key !== prev) {
+        this.attention.set(st.file, key);
+        if (cfg.flashOnDone) flash = true;
+      }
+      if (cfg.flashCacheExpiry && kind === 'waiting' && background) {
+        const c = stats.cacheBrief(st);
+        const left = c && c.expiresAt - now;
+        if (c && c.ttl >= 3600 && c.used >= cfg.flashCacheMinTokens && left > 0 && left <= cfg.cacheWarnMinutes * 60000 && this.cacheFlashed.get(st.file) !== c.expiresAt) {
+          this.cacheFlashed.set(st.file, c.expiresAt);
+          flash = true;
+        }
       }
     }
-    if (done && !vscode.window.state.focused && !this.flashMissing) await this.flash();
+    if (!cfg.taskbarStatus) status = 'idle';
+    if (status !== this.taskbar) {
+      // Recorded before the call, so a failing call is reported once rather than on every poll.
+      this.taskbar = status;
+      await this.callLocal('ccPulseFlash.status', status);
+    }
+    if (flash && background) await this.callLocal('ccPulseFlash.flash');
   }
 
-  async flash() {
+  /** Runs a command of the local cc-pulse-flash extension; one that is missing or too old is skipped from then on. */
+  async callLocal(command, ...args) {
+    if (this.localMissing) return;
     try {
-      await vscode.commands.executeCommand('ccPulseFlash.flash');
+      await vscode.commands.executeCommand(command, ...args);
     } catch (e) {
-      // The highlight comes from a separate extension on the local machine; say once how to get it.
       if (!/not found/i.test(e && e.message)) throw e;
-      this.flashMissing = true;
-      vscode.window.showInformationMessage('CC Pulse：要在回复完成时高亮任务栏按钮，请在本机安装 cc-pulse-flash 扩展；不需要的话可以关闭 ccPulse.flashOnDone。');
+      this.localMissing = true; // ensureLocal installs it; it works after the window is reloaded
     }
+  }
+
+  /**
+   * Installs the cc-pulse-flash VSIX shipped in this extension when the local copy is missing or older. Given a VSIX,
+   * VS Code installs an extensionKind "ui" extension on the local machine even from a remote window.
+   */
+  async ensureLocal() {
+    const dir = path.join(this.context.extensionPath, 'flash');
+    const vsix = (await fsp.readdir(dir)).find((f) => /^cc-pulse-flash-\d+\.\d+\.\d+\.vsix$/.test(f));
+    if (!vsix) throw new Error(`${dir} 里没有 cc-pulse-flash 的 VSIX，打包时漏掉了`);
+    const shipped = vsix.slice('cc-pulse-flash-'.length, -'.vsix'.length);
+    const local = await localFlashVersion();
+    if (local && compareVersions(local, shipped) >= 0) return;
+    await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(path.join(dir, vsix)));
+    // A first install starts right away; an update runs only after a reload.
+    if ((await localFlashVersion()) === shipped) {
+      this.localMissing = false;
+      return;
+    }
+    const pick = await vscode.window.showInformationMessage(`CC Pulse：已在本机${local ? '把 cc-pulse-flash 更新到' : '安装 cc-pulse-flash'} ${shipped}，重新加载窗口后任务栏状态和高亮才生效。`, '重新加载窗口');
+    if (pick) await vscode.commands.executeCommand('workbench.action.reloadWindow');
   }
 
   restartTimer() {
@@ -330,7 +429,7 @@ class Pulse {
       for (const st of loaded) this.states.set(st.file, st);
       let changed = rescan;
       for (const st of [...this.states.values()]) if (await this.read(st)) changed = true;
-      if (cfg.flashOnDone) await this.watchTurns();
+      if (cfg.taskbarStatus || cfg.flashOnDone || cfg.flashCacheExpiry || this.taskbar !== 'idle') await this.watchSessions(cfg);
       this.syncTab(); // the title of a conversation may reach its transcript after the tab was already switched to
       const next = this.pickCurrent();
       if (next !== this.current) {
@@ -727,6 +826,7 @@ class Pulse {
     const left = cacheLeft(s.cache, now);
     // While Claude works the next request renews the cache, so the lapse warning only applies when it is your turn.
     const working = kind === 'generating' || kind === 'tool';
+    const renewal = s.cache && s.model && s.context.used ? renewalCost({ ...s.cache, used: s.context.used, model: s.model }) : null;
     let cacheText = '';
     let bg;
     let fg;
@@ -753,6 +853,7 @@ class Pulse {
       s.cache
         ? `| 缓存（${s.cache.ttl >= 3600 ? '1 小时' : '5 分钟'}档） | ${left > 0 ? (left >= 60000 ? '剩 ' + Math.ceil(left / 60000) + ' 分钟' : '不足 1 分钟') : '已过期'} |`
         : '| 缓存 | — |',
+      renewal ? `| 缓存部分（${fmtTok(s.context.used)}） | 现在回复 ${fmtUsd(renewal.now)} / 过期后 ${fmtUsd(renewal.after)} |` : '',
       '',
       '速率 = 输出 token ÷ 请求总耗时（含等待首字的时间）。缓存从最后一次请求结束开始计时，每次请求都会续期。',
       '',
