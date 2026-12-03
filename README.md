@@ -77,7 +77,7 @@ Claude Code 会话仪表盘。状态栏显示当前会话的工作状态、缓�
 - **速率**：输出 token ÷ 请求总耗时。记录里没有首个 token 的时间，所以包含等待首字的时间，比纯解码速度低。
 - **缓存倒计时**：从主会话最后一次请求结束开始算，档位（5 分钟 / 1 小时）取自记录里每次请求实际声明的 TTL。子代理的缓存不计。
 - **缓存命中率**：缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入）。
-- **上下文占用**：最近一次主会话请求的输入 + 缓存读取 + 缓存写入，除以 `contextWindows` 匹配的窗口。
+- **上下文占用**：最近一次主会话请求的输入 + 缓存读取 + 缓存写入，除以窗口。窗口取 Claude Code 的自动压缩阈值 `autoCompactWindow`（依次查会话目录的 `.claude/settings.local.json`、`.claude/settings.json` 和 `~/.claude/settings.json`，同一文件里 `modelSettings` 按模型的设置优先于顶层），它比模型窗口小时按它算；未设置或为 `auto` 时用 `contextWindows` 匹配的模型窗口。悬浮窗和侧边栏的「窗口依据」写明取自哪个文件。
 - **估算费用**：按 API 价格折算（`pricing.js`，取自 platform.claude.com 定价页，2026-11-24），订阅用户仅作参考。
 - **命令执行**：每条管道只算第一个命令，跳过 `cd`、`echo` 等；`win-work.sh run <项目> '<PowerShell>'` 拆出实际执行的命令，记作 `win-work ▸ 命令`。
 - **项目分布**：优先用 `win-work.sh run` 的项目名，其次是 `projectRoots` 下被读写最多的一级子目录，否则按启动目录。

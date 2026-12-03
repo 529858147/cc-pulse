@@ -9,6 +9,7 @@ const stats = require('./stats');
 const { History } = require('./history');
 const { Projects, isWithin } = require('./projects');
 const { Quota } = require('./quota');
+const { compactWindow } = require('./claudeSettings');
 
 // The transcript directory is listed (new sessions, deleted files) and global stats are recomputed every Nth poll.
 const RESCAN_EVERY = 10;
@@ -29,6 +30,18 @@ function fmtTok(n) {
   if (a >= 1e6) return (n / 1e6).toFixed(1) + 'M';
   if (a >= 1e3) return (n / 1e3).toFixed(1) + 'K';
   return String(Math.round(n));
+}
+/** What the context window figure is measured against, and which Claude Code settings file says so. */
+function contextBasis(c) {
+  const cw = c.compact || { value: null, file: null, errors: [] };
+  const src = cw.file ? ` · ${cw.file.replace(os.homedir(), '~')}` : '';
+  const broken = cw.errors.length ? `；${cw.errors.map((f) => f.replace(os.homedir(), '~')).join('、')} 解析失败，已跳过` : '';
+  let text;
+  if (typeof cw.value === 'number' && cw.value < c.modelWindow) text = `自动压缩阈值 ${fmtTok(cw.value)}${src}`;
+  else if (typeof cw.value === 'number') text = `模型窗口（压缩阈值设为 ${fmtTok(cw.value)}${src}）`;
+  else if (cw.value === 'auto') text = `模型窗口（压缩阈值为 auto${src}，由 Claude Code 决定）`;
+  else text = '模型窗口（未设置 autoCompactWindow，压缩阈值由 Claude Code 决定）';
+  return text + broken;
 }
 function fmtPct(x) {
   return x == null ? '—' : (x * 100).toFixed(1) + '%';
@@ -465,7 +478,8 @@ class Pulse {
       return;
     }
     const subs = [...this.states.values()].filter((s) => s.isSub && core.sessionFileOf(s.file) === st.file);
-    const s = stats.sessionStats(st, subs, cfg.windows, now);
+    const s = stats.sessionStats(st, subs, cfg.windows, now, (model) => compactWindow(model, st.cwd));
+    s.context.basis = contextBasis(s.context);
     s.projectName = st === this.blank ? null : this.projectName(st, new Map([[st.file, subs]]));
     const total = stats.totalOf(s.tokens) + stats.totalOf(s.sub);
     if (this.prev && s.steps > this.prev.steps) {
@@ -736,6 +750,7 @@ class Pulse {
       '| | |',
       '|---|---:|',
       `| 已用 / 窗口 | ${fmtTok(s.context.used)} / ${fmtTok(s.context.window)} |`,
+      `| 窗口依据 | ${s.context.basis.replace(/\|/g, '/')} |`,
       `| 轮数 · 步数 | ${s.turns} 轮 · ${s.steps} 步 |`,
       `| 自动压缩 | ${s.context.compactions} 次 |`,
       `| 会话 | ${(s.title || '').replace(/[|\n]/g, ' ').slice(0, 40)} |`,

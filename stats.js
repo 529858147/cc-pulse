@@ -145,7 +145,11 @@ function activeMs(reqs) {
   return sum;
 }
 
-function sessionStats(st, subStates, windows, now) {
+/**
+ * `compactFor(model)` gives Claude Code's auto-compact window ({ value }); when it is a number below the
+ * model's window, the context share is measured against it, since that is where the session compacts.
+ */
+function sessionStats(st, subStates, windows, now, compactFor) {
   const main = mainRequests(st);
   const speeds = [];
   const speedPts = []; // the same speeds with what the chart tooltip shows
@@ -160,7 +164,9 @@ function sessionStats(st, subStates, windows, now) {
     return pt;
   });
   const last = main[main.length - 1];
-  const window = resolveWindow(last && last.model, maxOf(ctxSeries), windows);
+  const modelWindow = resolveWindow(last && last.model, maxOf(ctxSeries), windows);
+  const compact = compactFor ? compactFor(last && last.model) : null;
+  const window = compact && typeof compact.value === 'number' ? Math.min(compact.value, modelWindow) : modelWindow;
   for (const r of main) {
     const dur = r.sendTs ? (r.endTs - r.sendTs) / 1000 : null;
     const ok = dur !== null && dur >= 0.5 && r.out > 0;
@@ -200,7 +206,7 @@ function sessionStats(st, subStates, windows, now) {
     hit: hitRate(tok),
     lastHit: last ? hitRate(last) : null,
     lastCw: last ? last.cw : 0,
-    context: { used, window, pct: window ? used / window : null, series: ctxPts.slice(-60), compactions: st.compactions },
+    context: { used, window, modelWindow, compact, pct: window ? used / window : null, series: ctxPts.slice(-60), compactions: st.compactions },
     turns: st.turns,
     steps: main.length,
     activeMs: activeMs(main),

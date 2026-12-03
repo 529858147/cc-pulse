@@ -322,6 +322,7 @@
         <div class="note">每个点是一次请求发出时的上下文占用，悬停查看详情；黄色、红色虚线是提醒阈值，橙色竖线表示发生过自动压缩。</div>
         ${kv([
           ['已用 / 窗口', `${tok(s.context.used)} / ${tok(s.context.window)}`],
+          ['窗口依据', esc(s.context.basis || '')],
           ['自动压缩', s.context.compactions + ' 次'],
         ])}</section>`;
   }
