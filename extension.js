@@ -82,12 +82,14 @@ function contextBasis(c) {
   const cw = c.compact || { value: null, file: null, errors: [] };
   const src = cw.file ? ` · ${cw.file.replace(os.homedir(), '~')}` : '';
   const broken = cw.errors.length ? `；${cw.errors.map((f) => f.replace(os.homedir(), '~')).join('、')} 解析失败，已跳过` : '';
-  const reserve = `，预留 ${fmtTok(c.limit - c.window)} 给回复和缓冲`;
+  // Kept to one line: the hover table wraps both columns once this row outgrows it.
+  const reserve = `，预留 ${fmtTok(c.limit - c.window)}`;
   let text;
   if (typeof cw.value === 'number' && cw.value < c.modelWindow) text = `自动压缩阈值 ${fmtTok(cw.value)}${reserve}${src}`;
   else if (typeof cw.value === 'number') text = `模型窗口 ${fmtTok(c.limit)}${reserve}（压缩阈值设为 ${fmtTok(cw.value)}${src}）`;
-  else if (cw.value === 'auto') text = `模型窗口 ${fmtTok(c.limit)}${reserve}（压缩阈值为 auto${src}，实际由 Claude Code 决定）`;
-  else text = `模型窗口 ${fmtTok(c.limit)}${reserve}（未设置 autoCompactWindow，实际由 Claude Code 决定）`;
+  // `auto` and unset resolve the same way in stats.js: 400K on a 1M model, else the model's window.
+  else if (cw.value === 'auto') text = `自动压缩阈值 ${fmtTok(c.limit)}（auto）${reserve}${src}`;
+  else text = `自动压缩阈值 ${fmtTok(c.limit)}（未设置，按 auto）${reserve}`;
   return text + broken;
 }
 function fmtPct(x) {

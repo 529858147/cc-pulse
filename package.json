@@ -2,7 +2,7 @@
   "name": "cc-pulse",
   "displayName": "CC Pulse",
   "description": "Claude Code 会话仪表盘：速率、Token、缓存倒计时、上下文、全局洞察与历史用量（只读本地会话记录）",
-  "version": "0.17.1",
+  "version": "0.17.3",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -70,7 +70,7 @@
             "claude-opus-5": 1000000,
             "default": 200000
           },
-          "description": "模型本身的上下文窗口（tokens），按模型 ID 前缀匹配，default 为兜底值；会话里出现超过该值的请求时按 1M 计算。自动压缩阈值不在这里配：取 Claude Code 自己的 autoCompactWindow（项目 .claude/settings.local.json、.claude/settings.json，再到 ~/.claude/settings.json，modelSettings 里按模型设置的优先），比模型窗口小时按它计算占用。"
+          "description": "模型本身的上下文窗口（tokens），按模型 ID 前缀匹配，default 为兜底值；会话里出现超过该值的请求时按 1M 计算。自动压缩阈值不在这里配：取 Claude Code 自己的 autoCompactWindow（项目 .claude/settings.local.json、.claude/settings.json，再到 ~/.claude/settings.json，modelSettings 里按模型设置的优先），比模型窗口小时按它计算占用；设为 auto 或未设置时，1M 模型按官方的 400K 计算，其他模型按模型窗口。"
         },
         "ccPulse.contextWarn": {
           "type": "number",

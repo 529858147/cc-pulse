@@ -13,6 +13,11 @@ const ONE_MILLION = 1000000;
 // automatic compactions at ~967K of a 1M window in local transcripts (compact_boundary preTokens) and the
 // "N% of context remaining until auto-compact" it shows for a 400K window.
 const COMPACT_RESERVE = 33000;
+// What autoCompactWindow `auto` (also the default when it is unset) means on a model with a native 1M window:
+// "On current models with a native 1M context window, `auto` is 400K" (code.claude.com/docs/en/model-config.md,
+// "Compaction near 400K on a 1M model"). Claude Code does not write the resolved value anywhere CC Pulse can read,
+// so this follows the docs and needs updating if Anthropic retunes `auto`. Smaller models compact at their window.
+const AUTO_WINDOW_1M = 400000;
 // Gap between requests that still counts as continuous activity.
 const ACTIVE_GAP_MS = 5 * 60000;
 // A session whose last event says "working" but which has written nothing for this long was
@@ -159,8 +164,8 @@ function activeMs(reqs) {
 }
 
 /**
- * `compactFor(model)` gives Claude Code's auto-compact window ({ value }); when it is a number below the
- * model's window, the context share is measured against it, since that is where the session compacts.
+ * `compactFor(model)` gives Claude Code's auto-compact window ({ value }). The context share is measured against
+ * where the session compacts: that number when it is set (capped at the model's window), else what `auto` means.
  */
 function sessionStats(st, subStates, windows, now, compactFor, fallbackModel) {
   const main = mainRequests(st);
@@ -181,7 +186,8 @@ function sessionStats(st, subStates, windows, now, compactFor, fallbackModel) {
   const ctxModel = last ? last.model : fallbackModel || null;
   const modelWindow = resolveWindow(ctxModel, maxOf(ctxSeries), windows);
   const compact = compactFor ? compactFor(ctxModel) : null;
-  const limit = compact && typeof compact.value === 'number' ? Math.min(compact.value, modelWindow) : modelWindow;
+  const setting = compact && compact.value;
+  const limit = typeof setting === 'number' ? Math.min(setting, modelWindow) : modelWindow >= ONE_MILLION ? AUTO_WINDOW_1M : modelWindow;
   // The share is measured against where Claude Code actually compacts, as its own "N% remaining" does.
   const window = limit - COMPACT_RESERVE;
   for (const r of main) {
