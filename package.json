@@ -2,7 +2,7 @@
   "name": "cc-pulse",
   "displayName": "CC Pulse",
   "description": "Claude Code 会话仪表盘：速率、Token、缓存倒计时、上下文、全局洞察与历史用量（只读本地会话记录）",
-  "version": "0.15.1",
+  "version": "0.16.2",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -139,6 +139,11 @@
           "type": "boolean",
           "default": false,
           "description": "提示缓存剩余不到 1 分钟时弹出一次提醒（仅在轮到你回复时）。"
+        },
+        "ccPulse.flashOnDone": {
+          "type": "boolean",
+          "default": true,
+          "description": "本窗口的 Claude Code 会话回复完成、而窗口在后台时，把任务栏按钮高亮成橙色，切回窗口即消失。需要在本机安装配套扩展 cc-pulse-flash，仅 Windows。"
         },
         "ccPulse.followTab": {
           "type": "boolean",

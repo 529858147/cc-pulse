@@ -99,7 +99,7 @@ function addAssistant(st, d, ts) {
   if (!d.isSidechain) {
     // stop_reason is only known once the response is complete; until then Claude is still generating.
     const stop = m.stop_reason;
-    st.last = { kind: stop === 'tool_use' ? 'tool' : stop && stop !== 'pause_turn' ? 'answer' : 'request', ts };
+    st.last = { kind: stop === 'tool_use' ? 'tool' : stop && stop !== 'pause_turn' ? 'answer' : 'request', ts, id: m.id };
   }
   const u = m.usage;
   if (!u) return;

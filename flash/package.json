@@ -1,0 +1,38 @@
+{
+  "name": "cc-pulse-flash",
+  "displayName": "CC Pulse Flash",
+  "description": "CC Pulse 的本机配套扩展：Claude Code 回复完成且窗口在后台时，把 VS Code 的任务栏按钮高亮成橙色（仅 Windows）",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.94.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "ccPulseFlash.flash",
+        "title": "CC Pulse Flash: 高亮任务栏按钮"
+      },
+      {
+        "command": "ccPulseFlash.test",
+        "title": "CC Pulse Flash: 5 秒后测试任务栏高亮"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "ccPulseFlash.flash",
+          "when": "false"
+        }
+      ]
+    }
+  }
+}

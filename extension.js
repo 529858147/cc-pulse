@@ -36,11 +36,12 @@ function contextBasis(c) {
   const cw = c.compact || { value: null, file: null, errors: [] };
   const src = cw.file ? ` · ${cw.file.replace(os.homedir(), '~')}` : '';
   const broken = cw.errors.length ? `；${cw.errors.map((f) => f.replace(os.homedir(), '~')).join('、')} 解析失败，已跳过` : '';
+  const reserve = `，预留 ${fmtTok(c.limit - c.window)} 给回复和缓冲`;
   let text;
-  if (typeof cw.value === 'number' && cw.value < c.modelWindow) text = `自动压缩阈值 ${fmtTok(cw.value)}${src}`;
-  else if (typeof cw.value === 'number') text = `模型窗口（压缩阈值设为 ${fmtTok(cw.value)}${src}）`;
-  else if (cw.value === 'auto') text = `模型窗口（压缩阈值为 auto${src}，由 Claude Code 决定）`;
-  else text = '模型窗口（未设置 autoCompactWindow，压缩阈值由 Claude Code 决定）';
+  if (typeof cw.value === 'number' && cw.value < c.modelWindow) text = `自动压缩阈值 ${fmtTok(cw.value)}${reserve}${src}`;
+  else if (typeof cw.value === 'number') text = `模型窗口 ${fmtTok(c.limit)}${reserve}（压缩阈值设为 ${fmtTok(cw.value)}${src}）`;
+  else if (cw.value === 'auto') text = `模型窗口 ${fmtTok(c.limit)}${reserve}（压缩阈值为 auto${src}，实际由 Claude Code 决定）`;
+  else text = `模型窗口 ${fmtTok(c.limit)}${reserve}（未设置 autoCompactWindow，实际由 Claude Code 决定）`;
   return text + broken;
 }
 function fmtPct(x) {
@@ -140,6 +141,8 @@ class Pulse {
     this.blank = new core.FileState(path.join(core.PROJECTS_DIR, 'new-conversation.jsonl')); // stands in for a session with no transcript yet
     this.usage = null; // today / this week over every session
     this.notified = { ctx: new Set(), cache: new Map() }; // what has already been announced, so each is shown once
+    this.turns = new Map(); // main session file -> its latest final answer (message id), for the taskbar highlight
+    this.flashMissing = false; // the local cc-pulse-flash extension is not installed in this window
     this.fileErrors = new Set();
     // Parse results are cached per transcript so a restart only parses what was appended since.
     // The extension version is part of the key: a release that changes the parsing never reads an older cache.
@@ -213,10 +216,45 @@ class Pulse {
       followTab: c.get('followTab'),
       notifyContext: c.get('notifyContext'),
       notifyCache: c.get('notifyCache'),
+      flashOnDone: c.get('flashOnDone'),
       showQuota: c.get('showQuota'),
       quotaWarn: c.get('quotaWarn'),
       quotaAlert: c.get('quotaAlert'),
     };
+  }
+
+  /**
+   * Highlights the taskbar button when one of this window's sessions writes a new final answer while the window is
+   * in the background. Comparing answers rather than watching for a working state also catches turns shorter than
+   * one poll; answers are keyed by message id because one answer is written as several lines (thinking, text).
+   * A session's first sighting only sets its baseline, so nothing fires for old answers.
+   */
+  async watchTurns() {
+    const now = Date.now();
+    const dirs = new Set(this.workspaceDirs());
+    let done = false;
+    for (const st of this.states.values()) {
+      if (st.isSub || !dirs.has(path.dirname(st.file))) continue;
+      const answer = stats.sessionState(st, now).kind === 'waiting' ? st.last.id || st.last.ts : null;
+      const prev = this.turns.get(st.file);
+      if (prev === undefined) this.turns.set(st.file, answer);
+      else if (answer !== null && answer !== prev) {
+        this.turns.set(st.file, answer);
+        done = true;
+      }
+    }
+    if (done && !vscode.window.state.focused && !this.flashMissing) await this.flash();
+  }
+
+  async flash() {
+    try {
+      await vscode.commands.executeCommand('ccPulseFlash.flash');
+    } catch (e) {
+      // The highlight comes from a separate extension on the local machine; say once how to get it.
+      if (!/not found/i.test(e && e.message)) throw e;
+      this.flashMissing = true;
+      vscode.window.showInformationMessage('CC Pulse：要在回复完成时高亮任务栏按钮，请在本机安装 cc-pulse-flash 扩展；不需要的话可以关闭 ccPulse.flashOnDone。');
+    }
   }
 
   restartTimer() {
@@ -292,6 +330,7 @@ class Pulse {
       for (const st of loaded) this.states.set(st.file, st);
       let changed = rescan;
       for (const st of [...this.states.values()]) if (await this.read(st)) changed = true;
+      if (cfg.flashOnDone) await this.watchTurns();
       this.syncTab(); // the title of a conversation may reach its transcript after the tab was already switched to
       const next = this.pickCurrent();
       if (next !== this.current) {
@@ -760,7 +799,7 @@ class Pulse {
       '',
       '| | |',
       '|---|---:|',
-      `| 已用 / 窗口 | ${fmtTok(s.context.used)} / ${fmtTok(s.context.window)} |`,
+      `| 已用 / 压缩点 | ${fmtTok(s.context.used)} / ${fmtTok(s.context.window)} |`,
       `| 窗口依据 | ${s.context.basis.replace(/\|/g, '/')} |`,
       `| 轮数 · 步数 | ${s.turns} 轮 · ${s.steps} 步 |`,
       `| 自动压缩 | ${s.context.compactions} 次 |`,

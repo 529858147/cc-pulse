@@ -9,6 +9,10 @@ function bump(map, key, n = 1) {
 }
 
 const ONE_MILLION = 1000000;
+// Claude Code compacts before the window is full, keeping room for the reply (20K) plus a 13K buffer. Matches the
+// automatic compactions at ~967K of a 1M window in local transcripts (compact_boundary preTokens) and the
+// "N% of context remaining until auto-compact" it shows for a 400K window.
+const COMPACT_RESERVE = 33000;
 // Gap between requests that still counts as continuous activity.
 const ACTIVE_GAP_MS = 5 * 60000;
 // A session whose last event says "working" but which has written nothing for this long was
@@ -168,7 +172,9 @@ function sessionStats(st, subStates, windows, now, compactFor, fallbackModel) {
   const ctxModel = last ? last.model : fallbackModel || null;
   const modelWindow = resolveWindow(ctxModel, maxOf(ctxSeries), windows);
   const compact = compactFor ? compactFor(ctxModel) : null;
-  const window = compact && typeof compact.value === 'number' ? Math.min(compact.value, modelWindow) : modelWindow;
+  const limit = compact && typeof compact.value === 'number' ? Math.min(compact.value, modelWindow) : modelWindow;
+  // The share is measured against where Claude Code actually compacts, as its own "N% remaining" does.
+  const window = limit - COMPACT_RESERVE;
   for (const r of main) {
     const dur = r.sendTs ? (r.endTs - r.sendTs) / 1000 : null;
     const ok = dur !== null && dur >= 0.5 && r.out > 0;
@@ -208,7 +214,7 @@ function sessionStats(st, subStates, windows, now, compactFor, fallbackModel) {
     hit: hitRate(tok),
     lastHit: last ? hitRate(last) : null,
     lastCw: last ? last.cw : 0,
-    context: { used, window, modelWindow, compact, pct: window ? used / window : null, series: ctxPts.slice(-60), compactions: st.compactions },
+    context: { used, window, limit, modelWindow, compact, pct: window ? used / window : null, series: ctxPts.slice(-60), compactions: st.compactions },
     turns: st.turns,
     steps: main.length,
     activeMs: activeMs(main),
