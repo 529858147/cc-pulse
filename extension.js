@@ -469,6 +469,16 @@ class Pulse {
     this.postLog();
   }
 
+  /** Model of the newest main-session request in any session: a new conversation most likely starts on it. */
+  latestModel() {
+    let best = null;
+    for (const s of this.states.values()) {
+      if (s.isSub) continue;
+      for (const r of s.reqs.values()) if (!r.side && r.model && !r.model.startsWith('<') && (!best || r.endTs > best.endTs)) best = r;
+    }
+    return best && best.model;
+  }
+
   updateSession(cfg) {
     const now = Date.now();
     const st = this.current === NEW_CONVERSATION ? this.blank : this.current && this.states.get(this.current);
@@ -478,7 +488,8 @@ class Pulse {
       return;
     }
     const subs = [...this.states.values()].filter((s) => s.isSub && core.sessionFileOf(s.file) === st.file);
-    const s = stats.sessionStats(st, subs, cfg.windows, now, (model) => compactWindow(model, st.cwd));
+    const fallbackModel = st.reqs.size ? null : this.latestModel();
+    const s = stats.sessionStats(st, subs, cfg.windows, now, (model) => compactWindow(model, st.cwd), fallbackModel);
     s.context.basis = contextBasis(s.context);
     s.projectName = st === this.blank ? null : this.projectName(st, new Map([[st.file, subs]]));
     const total = stats.totalOf(s.tokens) + stats.totalOf(s.sub);

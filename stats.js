@@ -149,7 +149,7 @@ function activeMs(reqs) {
  * `compactFor(model)` gives Claude Code's auto-compact window ({ value }); when it is a number below the
  * model's window, the context share is measured against it, since that is where the session compacts.
  */
-function sessionStats(st, subStates, windows, now, compactFor) {
+function sessionStats(st, subStates, windows, now, compactFor, fallbackModel) {
   const main = mainRequests(st);
   const speeds = [];
   const speedPts = []; // the same speeds with what the chart tooltip shows
@@ -164,8 +164,10 @@ function sessionStats(st, subStates, windows, now, compactFor) {
     return pt;
   });
   const last = main[main.length - 1];
-  const modelWindow = resolveWindow(last && last.model, maxOf(ctxSeries), windows);
-  const compact = compactFor ? compactFor(last && last.model) : null;
+  // A session with no request yet has no model of its own: size its window by the caller's best guess.
+  const ctxModel = last ? last.model : fallbackModel || null;
+  const modelWindow = resolveWindow(ctxModel, maxOf(ctxSeries), windows);
+  const compact = compactFor ? compactFor(ctxModel) : null;
   const window = compact && typeof compact.value === 'number' ? Math.min(compact.value, modelWindow) : modelWindow;
   for (const r of main) {
     const dur = r.sendTs ? (r.endTs - r.sendTs) / 1000 : null;
